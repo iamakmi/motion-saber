@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>모션 세이버 · Motion Saber</title>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <style>
   /* 모션 세이버 — 폰은 컨트롤러, TV·PC는 게임 화면. 단일 파일. */
   * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -59,11 +60,21 @@
     position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 15;
     background: rgba(5,5,20,.78); border: 2px solid #4de3ff; border-radius: 16px;
     padding: 12px 22px; text-align: center; box-shadow: 0 0 24px rgba(77,227,255,.35);
+    display: flex; align-items: center; gap: 20px; max-width: 94vw; flex-wrap: wrap; justify-content: center;
   }
   #roomPanel .label { font-size: 13px; opacity: .8; }
   #roomCode { font-size: 42px; font-weight: 900; letter-spacing: 10px; color: #4de3ff; }
   #connStatus { font-size: 15px; margin-top: 4px; }
   #connStatus.ok { color: #7dff9a; }
+  #qrWrap { text-align: center; }
+  #qrBox {
+    width: 200px; height: 200px; background: #fff; border-radius: 12px; padding: 8px;
+    margin: 0 auto; display: flex; align-items: center; justify-content: center;
+  }
+  #qrBox img { width: 100%; height: 100%; image-rendering: pixelated; display: block; }
+  #qrCaption { font-size: 13px; margin-top: 8px; max-width: 210px; line-height: 1.45; }
+  #qrFallback { font-size: 12px; word-break: break-all; max-width: 210px; margin-top: 8px; color: #ffd94d; line-height: 1.5; }
+  #roomPanel.connected #qrWrap { display: none; }
   #screenHint {
     position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 15;
     background: rgba(0,0,0,.5); border-radius: 12px; padding: 8px 16px;
@@ -152,7 +163,7 @@
   <p class="sub">폰을 휘두르면 TV 속 광선검이 함께 움직여요.<br>다가오는 장애물을 베어 점수를 모으세요!</p>
   <button class="mode-btn" id="btnScreen">📺 TV 화면으로 열기<small>PC·TV 브라우저에서 — 게임 화면이 나와요</small></button>
   <button class="mode-btn" id="btnController">📱 폰 컨트롤러로 열기<small>스마트폰에서 — 폰이 광선검 컨트롤러가 돼요</small></button>
-  <p class="how">폰 + TV: TV 화면에 뜬 4자리 코드를 폰에 입력하면 연결돼요.<br>TV 화면만으로도 마우스·키보드로 바로 플레이할 수 있어요.</p>
+  <p class="how">폰 + TV: TV 화면에 뜬 QR을 폰으로 스캔하거나, 4자리 코드를 입력하면 연결돼요.<br>TV 화면만으로도 마우스·키보드로 바로 플레이할 수 있어요.</p>
 </div>
 
 <!-- TV 화면 모드 -->
@@ -167,9 +178,16 @@
     </div>
   </div>
   <div id="roomPanel">
-    <div class="label">폰에서 이 코드를 입력하세요</div>
-    <div id="roomCode">····</div>
-    <div id="connStatus">📱 폰 연결 대기 중…</div>
+    <div id="roomInfo">
+      <div class="label">폰에서 이 코드를 입력하세요</div>
+      <div id="roomCode">····</div>
+      <div id="connStatus">📱 폰 연결 대기 중…</div>
+    </div>
+    <div id="qrWrap">
+      <div id="qrBox"></div>
+      <div id="qrCaption">폰으로 스캔하면 컨트롤러가 바로 연결돼요</div>
+      <div id="qrFallback" class="hidden"></div>
+    </div>
   </div>
   <div id="screenHint">마우스: 움직이면 검 방향 · 클릭하면 베기 · 키보드: ↑↓ + 스페이스바</div>
   <div id="netError" class="hidden"></div>
@@ -561,6 +579,40 @@
     return c;
   }
 
+  /* ---------------- TV 화면 QR 코드 (폰 컨트롤러 바로 연결) ---------------- */
+  var currentQrUrl = '';
+  function controllerUrl(code) {
+    return location.origin + location.pathname + '?mode=controller&code=' + code;
+  }
+  function renderQr() {
+    var url = controllerUrl(roomCode);
+    currentQrUrl = url;
+    var wrap = $('qrWrap'), box = $('qrBox'), fb = $('qrFallback'), cap = $('qrCaption');
+    wrap.setAttribute('data-url', url);
+    // QR 라이브러리(CDN)가 안 불러와졌으면 URL 텍스트를 그대로 보여준다
+    if (typeof qrcode === 'undefined') {
+      box.style.display = 'none';
+      cap.textContent = 'QR을 불러오지 못했어요. 아래 주소를 폰에 입력하세요';
+      fb.textContent = url;
+      fb.classList.remove('hidden');
+      return;
+    }
+    try {
+      var qr = qrcode(0, 'M'); // 버전 자동, 오류정정 M
+      qr.addData(url);
+      qr.make();
+      box.style.display = '';
+      cap.textContent = '폰으로 스캔하면 컨트롤러가 바로 연결돼요';
+      box.innerHTML = qr.createImgTag(4, 8);
+      fb.classList.add('hidden');
+    } catch (e) {
+      box.style.display = 'none';
+      cap.textContent = 'QR을 불러오지 못했어요. 아래 주소를 폰에 입력하세요';
+      fb.textContent = url;
+      fb.classList.remove('hidden');
+    }
+  }
+
   function peerError(msg) {
     var el = $('netError');
     el.textContent = msg;
@@ -576,6 +628,7 @@
     if (screenOpenTimer) { clearTimeout(screenOpenTimer); screenOpenTimer = null; }
     roomCode = makeCode();
     $('roomCode').textContent = roomCode;
+    renderQr();
     try {
       peer = new Peer(PEER_PREFIX + roomCode);
     } catch (e) {
@@ -591,6 +644,7 @@
       conn = c;
       conn.on('open', function () {
         connected = true;
+        $('roomPanel').classList.add('connected');
         var st = $('connStatus');
         st.textContent = '✅ 폰 연결됨! 휘두르면 검이 움직여요';
         st.classList.add('ok');
@@ -602,13 +656,14 @@
       });
       conn.on('close', function () {
         connected = false;
+        $('roomPanel').classList.remove('connected');
         var st2 = $('connStatus');
         st2.textContent = '📱 폰 연결이 끊겼어요. 다시 연결해주세요';
         st2.classList.remove('ok');
       });
     });
     peer.on('error', function (err) {
-      if (err && err.type === 'unavailable-id') { roomCode = makeCode(); $('roomCode').textContent = roomCode; setupScreenPeer(); }
+      if (err && err.type === 'unavailable-id') { roomCode = makeCode(); $('roomCode').textContent = roomCode; renderQr(); setupScreenPeer(); }
       else peerError('연결에 문제가 있어요. 페이지를 새로고침 해보세요.');
     });
   }
@@ -774,6 +829,7 @@
     get mode() { return mode; },
     get game() { return game; },
     get roomCode() { return roomCode; },
+    get qrUrl() { return currentQrUrl; },
     get connected() { return connected; },
     showMode: showMode,
     setAngle: function (a) { game.targetAngle = a; },
