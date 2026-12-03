@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>모션 세이버 · Motion Saber</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  /* 모션 세이버 — 폰은 컨트롤러, TV·PC는 게임 화면. 단일 파일. */
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    background: #050514; color: #fff;
+    user-select: none; -webkit-user-select: none;
+  }
+  .hidden { display: none !important; }
+  button { font-family: inherit; cursor: pointer; border: none; }
+
+  /* ---------- 시작 화면 ---------- */
+  #startScreen {
+    height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; padding: 24px; text-align: center;
+    background: radial-gradient(ellipse at 50% 120%, #1b2a6b 0%, #050514 60%);
+  }
+  #startScreen h1 { font-size: clamp(38px, 9vw, 64px); letter-spacing: 2px; }
+  #startScreen h1 .saber { color: #4de3ff; text-shadow: 0 0 18px #4de3ff, 0 0 42px #2a9df4; }
+  #startScreen p.sub { font-size: 17px; opacity: .85; line-height: 1.6; }
+  #startScreen p.how { font-size: 14px; opacity: .65; line-height: 1.7; max-width: 520px; }
+  .mode-btn {
+    width: min(420px, 92vw); padding: 18px 20px; border-radius: 16px;
+    font-size: 20px; font-weight: 800; color: #06121f;
+  }
+  #btnScreen { background: linear-gradient(135deg, #4de3ff, #2a9df4); }
+  #btnController { background: linear-gradient(135deg, #ffd94d, #ff9a3d); }
+  .mode-btn small { display: block; font-size: 13px; font-weight: 600; opacity: .75; margin-top: 4px; }
+
+  /* ---------- 공용 HUD ---------- */
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; background: rgba(0,0,0,.35); font-weight: 800;
+  }
+  #hud .left, #hud .right { display: flex; align-items: center; gap: 12px; }
+  #score { font-size: 24px; }
+  #score small { font-size: 13px; opacity: .8; margin-right: 4px; }
+  #timer { font-size: 24px; }
+  #lives { font-size: 22px; letter-spacing: 2px; }
+  .icon-btn {
+    background: rgba(255,255,255,.14); color: #fff; border-radius: 10px;
+    font-size: 18px; padding: 6px 10px;
+  }
+
+  /* ---------- TV 화면 모드 ---------- */
+  #screenView { position: relative; height: 100dvh; background: #050514; }
+  #gameWrap { position: absolute; inset: 0; }
+  #game { display: block; width: 100%; height: 100%; }
+  #roomPanel {
+    position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 15;
+    background: rgba(5,5,20,.78); border: 2px solid #4de3ff; border-radius: 16px;
+    padding: 12px 22px; text-align: center; box-shadow: 0 0 24px rgba(77,227,255,.35);
+  }
+  #roomPanel .label { font-size: 13px; opacity: .8; }
+  #roomCode { font-size: 42px; font-weight: 900; letter-spacing: 10px; color: #4de3ff; }
+  #connStatus { font-size: 15px; margin-top: 4px; }
+  #connStatus.ok { color: #7dff9a; }
+  #screenHint {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 15;
+    background: rgba(0,0,0,.5); border-radius: 12px; padding: 8px 16px;
+    font-size: 14px; white-space: nowrap;
+  }
+  #netError {
+    position: absolute; top: 64px; right: 14px; z-index: 25; max-width: 320px;
+    background: rgba(120,20,20,.9); border-radius: 12px; padding: 10px 14px; font-size: 13px; line-height: 1.5;
+  }
+
+  /* ---------- 폰 컨트롤러 모드 ---------- */
+  #controllerView {
+    height: 100dvh; display: flex; flex-direction: column; align-items: center;
+    padding: 20px 18px; gap: 14px; text-align: center;
+    background: radial-gradient(ellipse at 50% 110%, #4a2b00 0%, #050514 62%);
+    touch-action: none;
+  }
+  #controllerView h2 { font-size: 28px; }
+  #codeRow { display: flex; gap: 8px; }
+  #codeInput {
+    width: 150px; padding: 12px; font-size: 26px; font-weight: 900; text-align: center;
+    letter-spacing: 8px; text-transform: uppercase; border-radius: 12px; border: 2px solid #ffd94d;
+    background: #0a0a22; color: #fff;
+  }
+  #btnConnect {
+    padding: 12px 18px; border-radius: 12px; font-size: 18px; font-weight: 800;
+    background: linear-gradient(135deg, #ffd94d, #ff9a3d); color: #231303;
+  }
+  #ctrlStatus { font-size: 17px; font-weight: 700; min-height: 24px; }
+  #ctrlStatus.ok { color: #7dff9a; }
+  #ctrlStatus.bad { color: #ff8a8a; }
+  #saberBox {
+    position: relative; width: min(320px, 80vw); height: 190px;
+    border: 2px dashed rgba(255,255,255,.35); border-radius: 16px; overflow: hidden;
+    background: rgba(255,255,255,.04);
+  }
+  #saberBlade {
+    position: absolute; left: 50%; bottom: 26px; width: 10px; height: 150px;
+    transform-origin: 50% 100%; transform: rotate(0deg);
+    background: linear-gradient(180deg, #fff, #4de3ff 30%, #2a9df4);
+    border-radius: 6px; box-shadow: 0 0 16px #4de3ff, 0 0 40px #2a9df4;
+    transition: transform .06s linear;
+  }
+  #saberHilt {
+    position: absolute; left: 50%; bottom: 8px; width: 22px; height: 26px;
+    transform: translateX(-50%); background: #888; border-radius: 5px;
+  }
+  #ctrlAngle { font-size: 14px; opacity: .8; }
+  #btnSlash {
+    width: min(320px, 80vw); padding: 18px; border-radius: 16px;
+    font-size: 22px; font-weight: 900; color: #fff;
+    background: linear-gradient(135deg, #ff5d73, #c81e3a);
+  }
+  #btnSlash:active { transform: scale(.97); }
+  #btnMotion {
+    padding: 12px 20px; border-radius: 12px; font-size: 16px; font-weight: 800;
+    background: #2a9df4; color: #fff;
+  }
+  #ctrlHint { font-size: 13px; opacity: .7; line-height: 1.7; max-width: 340px; }
+  #btnDisconnect {
+    padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 700;
+    background: rgba(255,255,255,.14); color: #fff;
+  }
+
+  /* ---------- 게임 오버 ---------- */
+  #overScreen {
+    position: absolute; inset: 0; z-index: 40; background: rgba(3,3,12,.88);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  }
+  #overScreen h2 { font-size: 40px; }
+  #finalScore { font-size: 30px; font-weight: 900; color: #ffd94d; }
+  #bestBadge { font-size: 17px; color: #7dff9a; font-weight: 800; min-height: 22px; }
+  #overScreen .row { display: flex; gap: 10px; }
+  .over-btn {
+    padding: 14px 22px; border-radius: 12px; font-size: 18px; font-weight: 800; color: #06121f;
+    background: linear-gradient(135deg, #4de3ff, #2a9df4);
+  }
+  .over-btn.ghost { background: rgba(255,255,255,.16); color: #fff; }
+</style>
+</head>
+<body>
+
+<!-- 시작 화면 -->
+<div id="startScreen">
+  <h1>모션 <span class="saber">세이버</span></h1>
+  <p class="sub">폰을 휘두르면 TV 속 광선검이 함께 움직여요.<br>다가오는 장애물을 베어 점수를 모으세요!</p>
+  <button class="mode-btn" id="btnScreen">📺 TV 화면으로 열기<small>PC·TV 브라우저에서 — 게임 화면이 나와요</small></button>
+  <button class="mode-btn" id="btnController">📱 폰 컨트롤러로 열기<small>스마트폰에서 — 폰이 광선검 컨트롤러가 돼요</small></button>
+  <p class="how">폰 + TV: TV 화면에 뜬 4자리 코드를 폰에 입력하면 연결돼요.<br>TV 화면만으로도 마우스·키보드로 바로 플레이할 수 있어요.</p>
+</div>
+
+<!-- TV 화면 모드 -->
+<div id="screenView" class="hidden">
+  <div id="gameWrap"><canvas id="game"></canvas></div>
+  <div id="hud">
+    <div class="left"><span id="score"><small>점수</small>0</span><span id="timer">60초</span></div>
+    <div class="right">
+      <span id="lives">❤️❤️❤️</span>
+      <button class="icon-btn" id="btnMute" title="소리 켜기/끄기">🔊</button>
+      <button class="icon-btn" id="btnPause" title="일시정지">⏸</button>
+    </div>
+  </div>
+  <div id="roomPanel">
+    <div class="label">폰에서 이 코드를 입력하세요</div>
+    <div id="roomCode">····</div>
+    <div id="connStatus">📱 폰 연결 대기 중…</div>
+  </div>
+  <div id="screenHint">마우스: 움직이면 검 방향 · 클릭하면 베기 · 키보드: ↑↓ + 스페이스바</div>
+  <div id="netError" class="hidden"></div>
+  <div id="overScreen" class="hidden">
+    <h2>게임 오버!</h2>
+    <div id="finalScore">0점</div>
+    <div id="bestBadge"></div>
+    <div class="row">
+      <button class="over-btn" id="btnRestart">다시 하기</button>
+      <button class="over-btn ghost" id="btnHome">처음으로</button>
+    </div>
+  </div>
+</div>
+
+<!-- 폰 컨트롤러 모드 -->
+<div id="controllerView" class="hidden">
+  <h2>📱 폰 컨트롤러</h2>
+  <div id="codeRow">
+    <input id="codeInput" maxlength="4" placeholder="코드" autocomplete="off" inputmode="text">
+    <button id="btnConnect">연결하기</button>
+  </div>
+  <div id="ctrlStatus">TV 화면에 뜬 4자리 코드를 입력하세요</div>
+  <button id="btnMotion" class="hidden">모션 허용하기</button>
+  <div id="saberBox"><div id="saberBlade"></div><div id="saberHilt"></div></div>
+  <div id="ctrlAngle">검 각도: 0°</div>
+  <button id="btnSlash">⚔️ 베기!</button>
+  <div id="ctrlHint">폰을 기울이면 검 방향이 바뀌고,<br>휙 휘두르면 베기가 나가요.<br>센서가 안 되면 화면을 쓸어 넘기거나<br>위의 베기 버튼을 눌러주세요.</div>
+  <button id="btnDisconnect" class="hidden">연결 해제</button>
+</div>
+
+<script>
+/* ============================================================
+   모션 세이버 — 폰(컨트롤러) + TV·PC(화면) 웹 게임
+   연결: PeerJS (무료 공개 브로커 0.peerjs.com, WebRTC)
+   조작: 폰 기울기(검 방향) + 휘두르기(베기) / 터치 대체
+         TV 화면 단독: 마우스 이동 + 클릭, 키보드 ↑↓ + 스페이스바
+   규칙: 60초, 목숨 3개, 장애물을 베면 +1(작은 것)/+2(큰 것),
+         놓치면 목숨 -1, 최고 기록은 이 기기에 저장
+   ============================================================ */
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var BEST_KEY = 'motionSaberBest';
+  var CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // 헷갈리는 0/O, 1/I 제외
+  var PEER_PREFIX = 'motion-saber-';
+
+  /* ---------------- 공용 상태 ---------------- */
+  var mode = null; // 'screen' | 'controller'
+  var peer = null, conn = null, connected = false;
+  var roomCode = '';
+
+  /* ---------------- 오디오 (WebAudio, 효과음만) ---------------- */
+  var audioCtx = null, muted = false;
+  function ac() {
+    if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audioCtx = null; } }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    return audioCtx;
+  }
+  function beep(freq, dur, type, vol) {
+    if (muted) return; var c = ac(); if (!c) return;
+    var o = c.createOscillator(), g = c.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || 0.15, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + dur);
+    o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + dur);
+  }
+  function swoosh() {
+    if (muted) return; var c = ac(); if (!c) return;
+    var len = c.sampleRate * 0.18, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    var src = c.createBufferSource(); src.buffer = buf;
+    var f = c.createBiquadFilter(); f.type = 'bandpass';
+    f.frequency.setValueAtTime(400, c.currentTime);
+    f.frequency.exponentialRampToValueAtTime(2600, c.currentTime + 0.15);
+    var g = c.createGain(); g.gain.value = 0.25;
+    src.connect(f); f.connect(g); g.connect(c.destination); src.start();
+  }
+  function thud() { beep(90, 0.25, 'sawtooth', 0.2); }
+
+  /* ============================================================
+     게임 엔진 (TV 화면 모드)
+     ============================================================ */
+  var canvas = $('game'), ctx = canvas.getContext('2d');
+  var W = 0, H = 0;
+  var game = {
+    running: false, paused: false, over: false,
+    score: 0, lives: 3, timeLeft: 60,
+    angle: 0,           // 검 각도 (도, -60 ~ +60; 0 = 수평)
+    targetAngle: 0,
+    slashT: 0,          // 베기 애니메이션 남은 시간
+    slashCooldown: 0,
+    obstacles: [], particles: [],
+    spawnT: 0, elapsed: 0,
+    charY: 0, lanes: [0, 0, 0], // 3개 레인 y좌표
+    flash: 0
+  };
+  var best = parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0;
+
+  function resize() {
+    var r = canvas.parentElement.getBoundingClientRect();
+    W = r.width; H = r.height;
+    canvas.width = Math.max(320, W); canvas.height = Math.max(320, H);
+    game.charY = H * 0.62;
+    game.lanes = [H * 0.34, H * 0.55, H * 0.76];
+  }
+  window.addEventListener('resize', resize);
+
+  function laneOf(angle) { return angle < -20 ? 0 : (angle > 20 ? 2 : 1); }
+
+  function spawnObstacle() {
+    var big = Math.random() < 0.3;
+    game.obstacles.push({
+      x: W + 60,
+      lane: Math.floor(Math.random() * 3),
+      r: big ? 34 : 24,
+      big: big,
+      speed: (200 + game.elapsed * 3.2) * (0.9 + Math.random() * 0.3),
+      wob: Math.random() * Math.PI * 2,
+      hit: false
+    });
+  }
+
+  function startGame() {
+    resize();
+    game.running = true; game.paused = false; game.over = false;
+    game.score = 0; game.lives = 3; game.timeLeft = 60; game.elapsed = 0;
+    game.obstacles = []; game.particles = []; game.spawnT = 0.6; game.flash = 0;
+    $('overScreen').classList.add('hidden');
+    updateHUD();
+    requestAnimationFrame(loop);
+  }
+
+  function updateHUD() {
+    $('score').innerHTML = '<small>점수</small>' + game.score;
+    $('timer').textContent = Math.ceil(game.timeLeft) + '초';
+    $('lives').textContent = '❤️'.repeat(Math.max(0, game.lives)) + '🖤'.repeat(Math.max(0, 3 - game.lives));
+  }
+
+  var lastT = 0;
+  function loop(ts) {
+    if (!game.running) return;
+    var dt = Math.min(0.05, (ts - lastT) / 1000 || 0.016);
+    lastT = ts;
+    if (!game.paused && !game.over) {
+      game.elapsed += dt;
+      game.timeLeft -= dt;
+      game.angle += (game.targetAngle - game.angle) * Math.min(1, dt * 14);
+      game.slashT = Math.max(0, game.slashT - dt);
+      game.slashCooldown = Math.max(0, game.slashCooldown - dt);
+      game.flash = Math.max(0, game.flash - dt * 2);
+      // 장애물 생성 (점점 빨라짐)
+      game.spawnT -= dt;
+      if (game.spawnT <= 0) {
+        spawnObstacle();
+        game.spawnT = Math.max(0.55, 1.35 - game.elapsed * 0.012);
+      }
+      // 장애물 이동 + 놓침 판정
+      var charX = W * 0.14;
+      for (var i = game.obstacles.length - 1; i >= 0; i--) {
+        var o = game.obstacles[i];
+        o.x -= o.speed * dt;
+        o.wob += dt * 3;
+        if (o.x < charX - 40 && !o.hit) {
+          game.obstacles.splice(i, 1);
+          loseLife();
+        } else if (o.x < -80) {
+          game.obstacles.splice(i, 1);
+        }
+      }
+      // 파티클
+      for (var j = game.particles.length - 1; j >= 0; j--) {
+        var p = game.particles[j];
+        p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+        if (p.life <= 0) game.particles.splice(j, 1);
+      }
+      if (game.timeLeft <= 0) { game.timeLeft = 0; endGame(); }
+      updateHUD();
+    }
+    draw();
+    if (game.running) requestAnimationFrame(loop);
+  }
+
+  function loseLife() {
+    game.lives -= 1;
+    game.flash = 1;
+    thud();
+    updateHUD();
+    if (game.lives <= 0) endGame();
+  }
+
+  function endGame() {
+    game.over = true; game.running = false;
+    $('finalScore').textContent = game.score + '점';
+    var isBest = game.score > best && game.score > 0;
+    if (isBest) { best = game.score; localStorage.setItem(BEST_KEY, String(best)); }
+    $('bestBadge').textContent = isBest ? '🎉 새로운 최고 기록!' : ('최고 기록: ' + best + '점');
+    $('overScreen').classList.remove('hidden');
+    beep(220, 0.5, 'triangle', 0.2);
+  }
+
+  function doSlash() {
+    if (!game.running || game.paused || game.over) return;
+    if (game.slashCooldown > 0) return;
+    game.slashCooldown = 0.22;
+    game.slashT = 0.22;
+    swoosh();
+    var charX = W * 0.14;
+    var lane = laneOf(game.targetAngle);
+    var hitAny = false;
+    for (var i = game.obstacles.length - 1; i >= 0; i--) {
+      var o = game.obstacles[i];
+      if (o.lane === lane && o.x > charX - 20 && o.x < charX + 170) {
+        hitAny = true;
+        game.score += o.big ? 2 : 1;
+        burst(o.x, game.lanes[o.lane], o.big ? '#ffd94d' : '#4de3ff');
+        game.obstacles.splice(i, 1);
+      }
+    }
+    if (hitAny) { beep(660, 0.12, 'sine', 0.18); updateHUD(); }
+  }
+
+  function burst(x, y, color) {
+    for (var i = 0; i < 14; i++) {
+      var a = Math.random() * Math.PI * 2, sp = 80 + Math.random() * 220;
+      game.particles.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.4 + Math.random() * 0.3, color: color });
+    }
+  }
+
+  /* ---------------- 그리기 ---------------- */
+  var stars = [];
+  for (var s = 0; s < 110; s++) stars.push({ x: Math.random(), y: Math.random(), r: Math.random() * 1.6 + 0.4, tw: Math.random() * Math.PI * 2 });
+
+  function draw() {
+    if (!W) resize();
+    // 우주 배경
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#0a0a2e'); g.addColorStop(0.6, '#101040'); g.addColorStop(1, '#050514');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    var now = Date.now() / 1000;
+    ctx.fillStyle = '#fff';
+    for (var i = 0; i < stars.length; i++) {
+      var st = stars[i];
+      ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(now * 1.5 + st.tw));
+      ctx.beginPath(); ctx.arc(st.x * W, st.y * H, st.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // 달
+    ctx.fillStyle = '#e8ecff';
+    ctx.beginPath(); ctx.arc(W * 0.86, H * 0.14, Math.min(46, H * 0.07), 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#c9cfe8';
+    ctx.beginPath(); ctx.arc(W * 0.845, H * 0.125, 10, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(W * 0.875, H * 0.16, 7, 0, Math.PI * 2); ctx.fill();
+
+    // 트랙 (3개 레인)
+    var trackTop = H * 0.26, trackBottom = H * 0.86;
+    ctx.fillStyle = 'rgba(77,227,255,0.07)';
+    ctx.fillRect(0, trackTop, W, trackBottom - trackTop);
+    ctx.strokeStyle = 'rgba(77,227,255,0.5)';
+    ctx.setLineDash([10, 12]); ctx.lineWidth = 2;
+    for (var l = 0; l < 3; l++) {
+      ctx.beginPath(); ctx.moveTo(0, game.lanes[l]); ctx.lineTo(W, game.lanes[l]); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    var charX = W * 0.14, charY = game.charY;
+    // 장애물 (어두운 원통)
+    for (var i = 0; i < game.obstacles.length; i++) {
+      var o = game.obstacles[i];
+      var oy = game.lanes[o.lane] + Math.sin(o.wob) * 3;
+      ctx.fillStyle = '#23233a';
+      ctx.strokeStyle = '#565680'; ctx.lineWidth = 2;
+      roundRect(o.x - o.r, oy - o.r, o.r * 2, o.r * 2, 10); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#3a3a55';
+      roundRect(o.x - o.r * 0.6, oy - o.r * 0.7, o.r * 1.2, o.r * 0.5, 6); ctx.fill();
+      ctx.fillStyle = o.big ? '#ffd94d' : '#4de3ff';
+      ctx.font = 'bold ' + (o.big ? 22 : 18) + 'px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(o.big ? '+2' : '+1', o.x, oy + 2);
+    }
+
+    // 캐릭터 (달리는 파란 친구)
+    var run = Math.sin(now * 10) * 4;
+    ctx.fillStyle = '#3aa7ff';
+    ctx.beginPath(); ctx.arc(charX, charY - 52 + run * 0.3, 16, 0, Math.PI * 2); ctx.fill(); // 머리
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(charX + 6, charY - 55 + run * 0.3, 4, 0, Math.PI * 2); ctx.fill(); // 눈
+    ctx.fillStyle = '#2a7fd4';
+    roundRect(charX - 12, charY - 38, 24, 30, 8); ctx.fill(); // 몸
+    ctx.strokeStyle = '#2a7fd4'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(charX - 4, charY - 10); ctx.lineTo(charX - 10, charY + 6 + run); ctx.stroke(); // 다리
+    ctx.beginPath(); ctx.moveTo(charX + 4, charY - 10); ctx.lineTo(charX + 12, charY + 6 - run); ctx.stroke();
+
+    // 광선검 (손잡이 + 빛나는 날)
+    var handX = charX + 14, handY = charY - 30;
+    var ang = -game.angle * Math.PI / 180; // 위쪽이 음수
+    var bladeLen = 150;
+    var tipX = handX + Math.cos(ang) * bladeLen;
+    var tipY = handY + Math.sin(ang) * bladeLen;
+    var glow = game.slashT > 0 ? 1.6 : 1;
+    ctx.strokeStyle = '#4de3ff'; ctx.lineWidth = 9 * glow; ctx.lineCap = 'round';
+    ctx.shadowColor = '#4de3ff'; ctx.shadowBlur = 22 * glow;
+    ctx.beginPath(); ctx.moveTo(handX, handY); ctx.lineTo(tipX, tipY); ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(handX, handY); ctx.lineTo(tipX, tipY); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#888';
+    roundRect(handX - 4, handY - 5, 12, 10, 3); ctx.fill();
+
+    // 베기 효과 (호)
+    if (game.slashT > 0) {
+      ctx.strokeStyle = 'rgba(255,255,255,' + (game.slashT / 0.22) + ')';
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(handX, handY, 120, ang - 0.9, ang + 0.9); ctx.stroke();
+    }
+
+    // 파티클
+    for (var j = 0; j < game.particles.length; j++) {
+      var p = game.particles[j];
+      ctx.globalAlpha = Math.max(0, p.life / 0.6);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 피격 플래시
+    if (game.flash > 0) {
+      ctx.fillStyle = 'rgba(255,40,40,' + game.flash * 0.25 + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // 시작 전 안내
+    if (!game.running && !game.over) {
+      ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText('폰을 연결하면 바로 시작해요', W / 2, H * 0.45);
+      ctx.font = '16px sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.8)';
+      ctx.fillText('연결 없이 마우스·키보드로도 플레이할 수 있어요', W / 2, H * 0.45 + 34);
+    }
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  /* ---------------- 화면 모드 입력 (마우스·키보드) ---------------- */
+  canvas.addEventListener('mousemove', function (e) {
+    if (!game.running) return;
+    var r = canvas.getBoundingClientRect();
+    var y = e.clientY - r.top;
+    // 포인터 높이를 각도로 변환 (위 = -60, 아래 = +60)
+    game.targetAngle = Math.max(-60, Math.min(60, ((y - game.charY) / (H * 0.3)) * 60));
+  });
+  canvas.addEventListener('mousedown', function () { if (game.running) doSlash(); });
+  window.addEventListener('keydown', function (e) {
+    if (mode !== 'screen' || !game.running) return;
+    if (e.code === 'ArrowUp') game.targetAngle = Math.max(-60, game.targetAngle - 30);
+    if (e.code === 'ArrowDown') game.targetAngle = Math.min(60, game.targetAngle + 30);
+    if (e.code === 'Space') { e.preventDefault(); doSlash(); }
+    if (e.code === 'KeyP') togglePause();
+  });
+
+  function togglePause() {
+    if (!game.running || game.over) return;
+    game.paused = !game.paused;
+    $('btnPause').textContent = game.paused ? '▶️' : '⏸';
+  }
+  $('btnPause').addEventListener('click', togglePause);
+  $('btnMute').addEventListener('click', function () {
+    muted = !muted;
+    $('btnMute').textContent = muted ? '🔇' : '🔊';
+  });
+  $('btnRestart').addEventListener('click', startGame);
+  $('btnHome').addEventListener('click', function () { location.href = location.pathname; });
+
+  /* ============================================================
+     PeerJS 연결
+     ============================================================ */
+  function makeCode() {
+    var c = '';
+    for (var i = 0; i < 4; i++) c += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    return c;
+  }
+
+  function peerError(msg) {
+    var el = $('netError');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  var screenOpenTimer = null;
+  function setupScreenPeer() {
+    if (typeof Peer === 'undefined') {
+      peerError('연결 기능을 불러오지 못했어요. 인터넷 연결을 확인해주세요. 마우스·키보드로 TV 화면에서 바로 플레이할 수 있어요.');
+      return;
+    }
+    if (screenOpenTimer) { clearTimeout(screenOpenTimer); screenOpenTimer = null; }
+    roomCode = makeCode();
+    $('roomCode').textContent = roomCode;
+    try {
+      peer = new Peer(PEER_PREFIX + roomCode);
+    } catch (e) {
+      peerError('연결을 만들지 못했어요. 인터넷 연결을 확인해주세요.');
+      return;
+    }
+    // 연결 서버에 15초 안에 닿지 않으면 안내 표시 (느린 네트워크 대비)
+    screenOpenTimer = setTimeout(function () {
+      peerError('연결 서버에 닿지 않아요. 인터넷 연결을 확인하고 페이지를 새로고침 해보세요. (마우스·키보드로 TV 화면에서 바로 플레이할 수 있어요)');
+    }, 15000);
+    peer.on('open', function () { if (screenOpenTimer) { clearTimeout(screenOpenTimer); screenOpenTimer = null; } });
+    peer.on('connection', function (c) {
+      conn = c;
+      conn.on('open', function () {
+        connected = true;
+        var st = $('connStatus');
+        st.textContent = '✅ 폰 연결됨! 휘두르면 검이 움직여요';
+        st.classList.add('ok');
+      });
+      conn.on('data', function (msg) {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.t === 'angle') game.targetAngle = Math.max(-60, Math.min(60, msg.a));
+        if (msg.t === 'slash') doSlash();
+      });
+      conn.on('close', function () {
+        connected = false;
+        var st2 = $('connStatus');
+        st2.textContent = '📱 폰 연결이 끊겼어요. 다시 연결해주세요';
+        st2.classList.remove('ok');
+      });
+    });
+    peer.on('error', function (err) {
+      if (err && err.type === 'unavailable-id') { roomCode = makeCode(); $('roomCode').textContent = roomCode; setupScreenPeer(); }
+      else peerError('연결에 문제가 있어요. 페이지를 새로고침 해보세요.');
+    });
+  }
+
+  /* ---------------- 컨트롤러 모드 ---------------- */
+  var ctrlAngle = 0, lastSent = 0, lastSwing = 0, motionOn = false;
+
+  function ctrlSetStatus(text, cls) {
+    var el = $('ctrlStatus');
+    el.textContent = text;
+    el.className = cls || '';
+    el.id = 'ctrlStatus';
+  }
+
+  function sendAngle(a) {
+    ctrlAngle = a;
+    $('saberBlade').style.transform = 'rotate(' + a + 'deg)';
+    $('ctrlAngle').textContent = '검 각도: ' + Math.round(a) + '°';
+    if (conn && conn.open) {
+      var now = Date.now();
+      if (now - lastSent >= 33) { lastSent = now; conn.send({ t: 'angle', a: Math.round(a) }); }
+    }
+  }
+  function sendSlash() {
+    if (conn && conn.open) conn.send({ t: 'slash' });
+  }
+
+  function setupMotion() {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      $('btnMotion').classList.remove('hidden');
+    } else if ('DeviceOrientationEvent' in window || 'DeviceMotionEvent' in window) {
+      startMotionListeners();
+    } else {
+      ctrlSetStatus('이 기기에는 모션 센서가 없어요. 화면을 쓸어 넘기거나 베기 버튼을 써주세요.', 'bad');
+    }
+  }
+
+  $('btnMotion').addEventListener('click', function () {
+    DeviceOrientationEvent.requestPermission().then(function (res) {
+      if (res === 'granted') { $('btnMotion').classList.add('hidden'); startMotionListeners(); }
+      else ctrlSetStatus('모션 권한이 거부됐어요. 화면 터치로 조종해주세요.', 'bad');
+    }).catch(function () {
+      ctrlSetStatus('모션 권한을 켤 수 없어요. 화면 터치로 조종해주세요.', 'bad');
+    });
+  });
+
+  function startMotionListeners() {
+    if (motionOn) return;
+    motionOn = true;
+    window.addEventListener('deviceorientation', function (e) {
+      if (e.gamma == null) return;
+      // gamma -45~45 → 각도 -60~60
+      sendAngle(Math.max(-60, Math.min(60, e.gamma * 1.35)));
+    });
+    window.addEventListener('devicemotion', function (e) {
+      var a = e.accelerationIncludingGravity || e.acceleration;
+      if (!a) return;
+      var mag = Math.sqrt(Math.pow(a.x || 0, 2) + Math.pow(a.y || 0, 2) + Math.pow(a.z || 0, 2));
+      var now = Date.now();
+      if (mag > 22 && now - lastSwing > 250) { lastSwing = now; sendSlash(); }
+    });
+  }
+
+  // 터치 대체 조작: 화면을 쓸면 각도, 빠르게 쓸면 베기
+  var touchStartY = 0, touchStartT = 0;
+  $('controllerView').addEventListener('touchstart', function (e) {
+    if (e.target.closest('button') || e.target.closest('input')) return;
+    touchStartY = e.touches[0].clientY; touchStartT = Date.now();
+  }, { passive: true });
+  $('controllerView').addEventListener('touchmove', function (e) {
+    if (e.target.closest('button') || e.target.closest('input')) return;
+    var y = e.touches[0].clientY;
+    sendAngle(Math.max(-60, Math.min(60, (y - window.innerHeight * 0.45) / 3)));
+    if (Math.abs(y - touchStartY) > 90 && Date.now() - touchStartT < 350) {
+      sendSlash(); touchStartY = y; touchStartT = Date.now();
+    }
+  }, { passive: true });
+  $('btnSlash').addEventListener('click', sendSlash);
+
+  function connectController(code) {
+    code = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length !== 4) { ctrlSetStatus('4자리 코드를 입력해주세요.', 'bad'); return; }
+    if (typeof Peer === 'undefined') {
+      ctrlSetStatus('연결 기능을 불러오지 못했어요. 인터넷 연결을 확인해주세요.', 'bad');
+      return;
+    }
+    ctrlSetStatus('연결 중…');
+    try {
+      peer = new Peer(PEER_PREFIX + 'c-' + Math.random().toString(36).slice(2, 8));
+    } catch (e) {
+      ctrlSetStatus('연결을 만들지 못했어요. 인터넷을 확인해주세요.', 'bad');
+      return;
+    }
+    // 연결 서버에 15초 안에 닿지 않으면 안내 표시
+    var ctrlOpenTimer = setTimeout(function () {
+      ctrlSetStatus('연결이 너무 오래 걸려요. 인터넷을 확인하고 다시 시도해주세요.', 'bad');
+    }, 15000);
+    peer.on('open', function () {
+      clearTimeout(ctrlOpenTimer);
+      conn = peer.connect(PEER_PREFIX + code, { reliable: true });
+      conn.on('open', function () {
+        connected = true;
+        ctrlSetStatus('✅ 연결됨! 폰을 기울이면 검이 움직여요', 'ok');
+        $('btnDisconnect').classList.remove('hidden');
+        setupMotion();
+      });
+      conn.on('close', function () {
+        connected = false;
+        ctrlSetStatus('연결이 끊겼어요. 코드를 다시 입력해주세요.', 'bad');
+        $('btnDisconnect').classList.add('hidden');
+      });
+      conn.on('error', function () {
+        ctrlSetStatus('TV 화면 코드를 확인해주세요.', 'bad');
+      });
+    });
+    peer.on('error', function (err) {
+      if (err && err.type === 'peer-unavailable') ctrlSetStatus('TV 화면 코드를 확인해주세요. TV 화면이 켜져 있나요?', 'bad');
+      else ctrlSetStatus('연결에 실패했어요. 인터넷을 확인하고 다시 시도해주세요.', 'bad');
+    });
+  }
+
+  $('btnConnect').addEventListener('click', function () { connectController($('codeInput').value); });
+  $('codeInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') connectController($('codeInput').value); });
+  $('btnDisconnect').addEventListener('click', function () {
+    if (conn) conn.close();
+    if (peer) peer.destroy();
+    conn = null; peer = null; connected = false;
+    ctrlSetStatus('연결을 해제했어요.');
+    $('btnDisconnect').classList.add('hidden');
+  });
+
+  /* ============================================================
+     모드 선택
+     ============================================================ */
+  function showMode(m) {
+    mode = m;
+    $('startScreen').classList.add('hidden');
+    if (m === 'screen') {
+      $('screenView').classList.remove('hidden');
+      resize();
+      setupScreenPeer();
+      startGame();
+    } else {
+      $('controllerView').classList.remove('hidden');
+      var params = new URLSearchParams(location.search);
+      var code = params.get('code');
+      if (code) { $('codeInput').value = code.toUpperCase(); }
+    }
+  }
+
+  $('btnScreen').addEventListener('click', function () { showMode('screen'); });
+  $('btnController').addEventListener('click', function () { showMode('controller'); });
+
+  // URL 파라미터로 바로 모드 진입 (?mode=screen / ?mode=controller&code=XXXX)
+  (function () {
+    var params = new URLSearchParams(location.search);
+    var m = params.get('mode');
+    if (m === 'screen' || m === 'controller') showMode(m);
+  })();
+
+  /* 테스트용 디버그 API (headless 검증용) */
+  window.__motionSaber = {
+    get mode() { return mode; },
+    get game() { return game; },
+    get roomCode() { return roomCode; },
+    get connected() { return connected; },
+    showMode: showMode,
+    setAngle: function (a) { game.targetAngle = a; },
+    doSlash: doSlash,
+    startGame: startGame,
+    spawnObstacle: spawnObstacle,
+    sendAngle: sendAngle,
+    sendSlash: sendSlash,
+    startMotionListeners: startMotionListeners,
+    connectController: connectController,
+    laneOf: laneOf
+  };
+})();
+</script>
+</body>
+</html>
