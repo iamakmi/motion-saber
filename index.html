@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>모션 세이버 · Motion Saber</title>
+<link rel="icon" href="data:,">
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <style>
@@ -75,6 +76,13 @@
   #qrCaption { font-size: 13px; margin-top: 8px; max-width: 210px; line-height: 1.45; }
   #qrFallback { font-size: 12px; word-break: break-all; max-width: 210px; margin-top: 8px; color: #ffd94d; line-height: 1.5; }
   #roomPanel.connected #qrWrap { display: none; }
+  #startRow { width: 100%; display: flex; justify-content: center; }
+  #btnStartGame {
+    padding: 14px 38px; border-radius: 14px; font-size: 24px; font-weight: 900; color: #06121f;
+    background: linear-gradient(135deg, #7dff9a, #2fd465);
+    box-shadow: 0 0 20px rgba(125,255,154,.45);
+  }
+  #btnStartGame:active { transform: scale(.97); }
   #screenHint {
     position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 15;
     background: rgba(0,0,0,.5); border-radius: 12px; padding: 8px 16px;
@@ -129,6 +137,12 @@
     background: linear-gradient(135deg, #ff5d73, #c81e3a);
   }
   #btnSlash:active { transform: scale(.97); }
+  #btnCtrlStart {
+    width: min(320px, 80vw); padding: 18px; border-radius: 16px;
+    font-size: 22px; font-weight: 900; color: #06121f;
+    background: linear-gradient(135deg, #7dff9a, #2fd465);
+  }
+  #btnCtrlStart:active { transform: scale(.97); }
   #btnMotion {
     padding: 12px 20px; border-radius: 12px; font-size: 16px; font-weight: 800;
     background: #2a9df4; color: #fff;
@@ -188,6 +202,7 @@
       <div id="qrCaption">폰으로 스캔하면 컨트롤러가 바로 연결돼요</div>
       <div id="qrFallback" class="hidden"></div>
     </div>
+    <div id="startRow"><button id="btnStartGame">▶ 게임 시작</button></div>
   </div>
   <div id="screenHint">마우스: 움직이면 검 방향 · 클릭하면 베기 · 키보드: ↑↓ + 스페이스바</div>
   <div id="netError" class="hidden"></div>
@@ -214,6 +229,7 @@
   <div id="saberBox"><div id="saberBlade"></div><div id="saberHilt"></div></div>
   <div id="ctrlAngle">검 각도: 0°</div>
   <button id="btnSlash">⚔️ 베기!</button>
+  <button id="btnCtrlStart" class="hidden">▶ 게임 시작</button>
   <div id="ctrlHint">폰을 기울이면 검 방향이 바뀌고,<br>휙 휘두르면 베기가 나가요.<br>센서가 안 되면 화면을 쓸어 넘기거나<br>위의 베기 버튼을 눌러주세요.</div>
   <button id="btnDisconnect" class="hidden">연결 해제</button>
 </div>
@@ -274,7 +290,7 @@
   var canvas = $('game'), ctx = canvas.getContext('2d');
   var W = 0, H = 0;
   var game = {
-    running: false, paused: false, over: false,
+    running: false, paused: false, over: false, started: false, // started: 라운드 진행 중 (타이머·장애물 생성)
     score: 0, lives: 3, timeLeft: 60,
     angle: 0,           // 검 각도 (도, -60 ~ +60; 0 = 수평)
     targetAngle: 0,
@@ -311,14 +327,38 @@
     });
   }
 
-  function startGame() {
+  /* 시작 버튼을 누르기 전 대기 상태: 화면은 그리되 타이머·장애물은 멈춤 */
+  function enterWaiting() {
     resize();
-    game.running = true; game.paused = false; game.over = false;
+    game.running = true; game.paused = false; game.over = false; game.started = false;
     game.score = 0; game.lives = 3; game.timeLeft = 60; game.elapsed = 0;
     game.obstacles = []; game.particles = []; game.spawnT = 0.6; game.flash = 0;
     $('overScreen').classList.add('hidden');
+    $('btnPause').textContent = '⏸';
     updateHUD();
+    updateStartUI();
+    sendState('waiting');
     requestAnimationFrame(loop);
+  }
+
+  /* 시작 버튼을 눌렀을 때 라운드 시작 (대기 중이거나 게임 오버 후에도 가능) */
+  function startGame() {
+    resize();
+    game.running = true; game.paused = false; game.over = false; game.started = true;
+    game.score = 0; game.lives = 3; game.timeLeft = 60; game.elapsed = 0;
+    game.obstacles = []; game.particles = []; game.spawnT = 0.6; game.flash = 0;
+    $('overScreen').classList.add('hidden');
+    $('btnPause').textContent = '⏸';
+    updateHUD();
+    updateStartUI();
+    sendState('playing');
+    requestAnimationFrame(loop);
+  }
+
+  /* 시작 버튼 표시 상태: 라운드 진행 중이 아닐 때만 보임 */
+  function updateStartUI() {
+    if (game.started) $('btnStartGame').classList.add('hidden');
+    else $('btnStartGame').classList.remove('hidden');
   }
 
   function updateHUD() {
@@ -332,7 +372,7 @@
     if (!game.running) return;
     var dt = Math.min(0.05, (ts - lastT) / 1000 || 0.016);
     lastT = ts;
-    if (!game.paused && !game.over) {
+    if (!game.paused && !game.over && game.started) {
       game.elapsed += dt;
       game.timeLeft -= dt;
       game.angle += (game.targetAngle - game.angle) * Math.min(1, dt * 14);
@@ -380,17 +420,19 @@
   }
 
   function endGame() {
-    game.over = true; game.running = false;
+    game.over = true; game.running = false; game.started = false;
     $('finalScore').textContent = game.score + '점';
     var isBest = game.score > best && game.score > 0;
     if (isBest) { best = game.score; localStorage.setItem(BEST_KEY, String(best)); }
     $('bestBadge').textContent = isBest ? '🎉 새로운 최고 기록!' : ('최고 기록: ' + best + '점');
     $('overScreen').classList.remove('hidden');
+    updateStartUI();
+    sendState('over');
     beep(220, 0.5, 'triangle', 0.2);
   }
 
   function doSlash() {
-    if (!game.running || game.paused || game.over) return;
+    if (!game.running || game.paused || game.over || !game.started) return;
     if (game.slashCooldown > 0) return;
     game.slashCooldown = 0.22;
     game.slashT = 0.22;
@@ -519,14 +561,16 @@
       ctx.fillRect(0, 0, W, H);
     }
 
-    // 시작 전 안내
-    if (!game.running && !game.over) {
+    // 시작 전 안내 (방 코드·QR 패널 아래 여유 공간에 표시)
+    if (!game.started && !game.over) {
       ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H);
+      var panelBottom = $('roomPanel').getBoundingClientRect().bottom;
+      var ty = Math.min(H * 0.82, Math.max(H * 0.45, panelBottom + 56));
       ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
       ctx.font = 'bold 26px sans-serif';
-      ctx.fillText('폰을 연결하면 바로 시작해요', W / 2, H * 0.45);
+      ctx.fillText('시작 버튼을 누르면 게임이 시작돼요', W / 2, ty);
       ctx.font = '16px sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.8)';
-      ctx.fillText('연결 없이 마우스·키보드로도 플레이할 수 있어요', W / 2, H * 0.45 + 34);
+      ctx.fillText('폰이 연결됐으면 폰에서도 시작할 수 있어요', W / 2, ty + 34);
     }
   }
 
@@ -551,6 +595,8 @@
   canvas.addEventListener('mousedown', function () { if (game.running) doSlash(); });
   window.addEventListener('keydown', function (e) {
     if (mode !== 'screen' || !game.running) return;
+    if (!game.started && !game.over && e.code === 'Enter') { startGame(); return; }
+    if (!game.started) return;
     if (e.code === 'ArrowUp') game.targetAngle = Math.max(-60, game.targetAngle - 30);
     if (e.code === 'ArrowDown') game.targetAngle = Math.min(60, game.targetAngle + 30);
     if (e.code === 'Space') { e.preventDefault(); doSlash(); }
@@ -558,7 +604,7 @@
   });
 
   function togglePause() {
-    if (!game.running || game.over) return;
+    if (!game.running || game.over || !game.started) return;
     game.paused = !game.paused;
     $('btnPause').textContent = game.paused ? '▶️' : '⏸';
   }
@@ -567,7 +613,8 @@
     muted = !muted;
     $('btnMute').textContent = muted ? '🔇' : '🔊';
   });
-  $('btnRestart').addEventListener('click', startGame);
+  $('btnStartGame').addEventListener('click', startGame);
+  $('btnRestart').addEventListener('click', enterWaiting);
   $('btnHome').addEventListener('click', function () { location.href = location.pathname; });
 
   /* ============================================================
@@ -613,6 +660,18 @@
     }
   }
 
+  /* 폰에서 오는 메시지 처리 (검 방향 / 베기 / 게임 시작) */
+  function onRemoteData(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'angle') game.targetAngle = Math.max(-60, Math.min(60, msg.a));
+    if (msg.t === 'slash') doSlash();
+    if (msg.t === 'start' && !game.started) startGame();
+  }
+  /* 게임 상태(대기/진행 중/오버)를 폰 컨트롤러에 알림 */
+  function sendState(phase) {
+    if (conn && conn.open) { try { conn.send({ t: 'state', phase: phase }); } catch (e) {} }
+  }
+
   function peerError(msg) {
     var el = $('netError');
     el.textContent = msg;
@@ -649,11 +708,7 @@
         st.textContent = '✅ 폰 연결됨! 휘두르면 검이 움직여요';
         st.classList.add('ok');
       });
-      conn.on('data', function (msg) {
-        if (!msg || typeof msg !== 'object') return;
-        if (msg.t === 'angle') game.targetAngle = Math.max(-60, Math.min(60, msg.a));
-        if (msg.t === 'slash') doSlash();
-      });
+      conn.on('data', onRemoteData);
       conn.on('close', function () {
         connected = false;
         $('roomPanel').classList.remove('connected');
@@ -690,6 +745,13 @@
   function sendSlash() {
     if (conn && conn.open) conn.send({ t: 'slash' });
   }
+  /* 폰에서 게임 시작 명령 보내기 (TV 화면이 라운드를 시작함) */
+  function sendStart() {
+    if (conn && conn.open) conn.send({ t: 'start' });
+    $('btnCtrlStart').classList.add('hidden');
+    ctrlSetStatus('게임 시작!', 'ok');
+  }
+  $('btnCtrlStart').addEventListener('click', sendStart);
 
   function setupMotion() {
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
@@ -768,12 +830,20 @@
         connected = true;
         ctrlSetStatus('✅ 연결됨! 폰을 기울이면 검이 움직여요', 'ok');
         $('btnDisconnect').classList.remove('hidden');
+        $('btnCtrlStart').classList.remove('hidden');
         setupMotion();
+      });
+      /* TV 화면에서 오는 게임 상태 (진행 중이면 시작 버튼 숨김) */
+      conn.on('data', function (msg) {
+        if (!msg || typeof msg !== 'object' || msg.t !== 'state') return;
+        if (msg.phase === 'playing') $('btnCtrlStart').classList.add('hidden');
+        else $('btnCtrlStart').classList.remove('hidden');
       });
       conn.on('close', function () {
         connected = false;
         ctrlSetStatus('연결이 끊겼어요. 코드를 다시 입력해주세요.', 'bad');
         $('btnDisconnect').classList.add('hidden');
+        $('btnCtrlStart').classList.add('hidden');
       });
       conn.on('error', function () {
         ctrlSetStatus('TV 화면 코드를 확인해주세요.', 'bad');
@@ -793,6 +863,7 @@
     conn = null; peer = null; connected = false;
     ctrlSetStatus('연결을 해제했어요.');
     $('btnDisconnect').classList.add('hidden');
+    $('btnCtrlStart').classList.add('hidden');
   });
 
   /* ============================================================
@@ -805,7 +876,7 @@
       $('screenView').classList.remove('hidden');
       resize();
       setupScreenPeer();
-      startGame();
+      enterWaiting();
     } else {
       $('controllerView').classList.remove('hidden');
       var params = new URLSearchParams(location.search);
@@ -835,6 +906,9 @@
     setAngle: function (a) { game.targetAngle = a; },
     doSlash: doSlash,
     startGame: startGame,
+    enterWaiting: enterWaiting,
+    injectRemote: onRemoteData,
+    sendStart: sendStart,
     spawnObstacle: spawnObstacle,
     sendAngle: sendAngle,
     sendSlash: sendSlash,
